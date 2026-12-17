@@ -1,0 +1,15 @@
+{
+ "activity": 0.010783687441251941,
+ "fluctuation": 3.8771907440142056e-05,
+ "tau_ac": 1.3702944419933936,
+ "tau_censored": false,
+ "emb_variance": 0.03127799290003916,
+ "nameability": 0.0018442633663653396,
+ "antinaming_rate": 0.0,
+ "n_frames": 10,
+ "n_used": 8,
+ "s": 0.55,
+ "g": 0.5,
+ "config_hash": "83ca3a4b138e19ad",
+ "sec_per_frame": 0.59705
+}
