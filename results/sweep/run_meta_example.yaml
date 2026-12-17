@@ -1,0 +1,90 @@
+commit: 5537c5a3a4add9a06e39ee255781119512b815ff
+dirty: false
+datetime: '2026-12-17T02:30:03+00:00'
+backend:
+  where: colab
+  python: 3.13.18
+  torch: 2.14.1+cu130
+  gpu: Tesla T4
+config_hash: ca66dbf1c9452231
+n_frames: 150
+resumed_from: 0
+config:
+  seed: 1234
+  models:
+    painter: stabilityai/sd-turbo
+    painter_revision: b261bac6fd2cf515557d5d0707481eafa0485ec2
+    painter_variant: fp16
+    vision: google/siglip-base-patch16-224
+    vision_revision: 7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed
+    dtype: auto
+  driver:
+    kind: boids
+    csv_path: null
+    path: outputs/driver.npy
+    seed: 7
+    n_frames: 600
+    n_boids: 200
+    steps_per_frame: 2
+    burn_in: 200
+    box: 100.0
+    r_neighbor: 10.0
+    r_separation: 3.0
+    w_separation: 0.6
+    w_alignment: 0.08
+    w_cohesion: 0.01
+    noise: 0.15
+    speed_min: 0.5
+    speed_max: 1.5
+    density_bins: 8
+  coupling:
+    base_prompt: texture, flowing, abstract
+    projection_seed: 42
+    token_start: 39
+    token_end: 77
+    alpha: 0.5
+    g: 0.0
+    mix_logits:
+    - 0.0
+    - 0.0
+  antinaming:
+    enabled: true
+    tau: 0.3
+    lam: 0.5
+    score: sigmoid
+    center: false
+    prompt_template: a photo of a {}.
+  loop:
+    s: 0.7
+    steps: 4
+    strength_mode: continuous
+    size: 512
+    zoom: 1.004
+    rotate_deg: 0.15
+    ema: 0.2
+    color_match: 0.0
+    noise_mode: per_frame
+    checkpoint_every: 25
+  metrics:
+    discard_fraction: 0.2
+    min_variance: 1.0e-08
+  smoke:
+    n_frames: 10
+  sweep:
+    s:
+    - 0.25
+    - 0.4
+    - 0.55
+    - 0.7
+    - 0.85
+    g:
+    - 0.0
+    - 0.25
+    - 0.5
+    - 1.0
+    - 2.0
+    n_frames: 150
+  render:
+    n_frames: 600
+    n_frames_compare: 150
+    fps: 12
