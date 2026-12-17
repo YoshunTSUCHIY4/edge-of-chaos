@@ -55,7 +55,7 @@ loop:
   rotate_deg: 0.15
   ema: 0.2             # 画素空間の指数移動平均。0 で無効
   color_match: 0.0     # 各チャンネルの平均・標準偏差を初期フレームに寄せる割合。0 で無効
-  noise_mode: fixed    # fixed: 毎フレーム同じノイズ | per_frame
+  noise_mode: per_frame   # per_frame: seed + t から毎回別のノイズ | fixed: 毎フレーム同じ
   checkpoint_every: 25
 
 metrics:
