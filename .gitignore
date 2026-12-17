@@ -1,0 +1,12 @@
+outputs/
+checkpoints/
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+*.mp4
+*.npy
+*.pt
+*.safetensors
+.env
+COMMIT

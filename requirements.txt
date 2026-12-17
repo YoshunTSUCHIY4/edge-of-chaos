@@ -1,0 +1,15 @@
+# Colab (Python 3.13, torch 2.14) で確認した版を下限にしている
+torch
+diffusers>=0.43
+transformers>=5.0
+accelerate
+safetensors
+sentencepiece
+protobuf
+opencv-python-headless
+numpy
+pandas
+matplotlib
+pyyaml
+imageio[ffmpeg]
+pytest
