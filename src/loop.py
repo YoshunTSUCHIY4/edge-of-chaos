@@ -39,6 +39,13 @@ def warp(frame, zoom, rotate_deg):
     return np.clip(out, 0, 1)
 
 
+def match_color(frame, ref, amount):
+    """飽和の蓄積を抑えるため、チャンネルごとの平均と標準偏差を ref に寄せる。"""
+    mean, std = frame.mean((0, 1)), frame.std((0, 1))
+    out = (frame - mean) / np.maximum(std, 1e-4) * ref.std((0, 1)) + ref.mean((0, 1))
+    return np.clip((1 - amount) * frame + amount * out, 0, 1)
+
+
 def to_tensor(frame):
     return torch.from_numpy(frame.transpose(2, 0, 1)[None].copy())
 
@@ -82,6 +89,7 @@ class Engine:
             frame = initial_frame(lc["size"], cfg["seed"])
             for old in (out_dir / "frames").glob("*.png"):
                 old.unlink()
+        ref = initial_frame(lc["size"], cfg["seed"])
         write_meta(out_dir, cfg, n_frames=n_frames, resumed_from=t0)
         e_prev = torch.from_numpy(embs[-1]) if embs else self.vision.embed_image(to_tensor(frame))
         couple = Coupling(cfg["coupling"], self.base, self.driver, len(e_prev))
@@ -113,6 +121,8 @@ class Engine:
             if not np.isfinite(new).all():
                 raise FloatingPointError(f"{out_dir.name} t={t}: 画像に NaN/Inf")
             frame = ((1 - lc["ema"]) * new + lc["ema"] * warped).astype(np.float32)
+            if lc["color_match"] > 0:
+                frame = match_color(frame, ref, lc["color_match"]).astype(np.float32)
             e = self.vision.embed_image(to_tensor(frame))
             # 記録する命名確率は、いま描いたフレームのもの
             p_new, l_new = anti.classify(e)
