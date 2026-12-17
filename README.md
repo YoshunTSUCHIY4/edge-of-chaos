@@ -1,66 +1,283 @@
-# edge_of_chaos
+# Edge of Chaos
 
-描画モデル（SD-Turbo）と画像エンコーダ（SigLIP）をループ状に結合し、鳥の群れ（Boids）の
-時系列で駆動して映像を作る。描き変え強度 `s` とフィードバック強度 `g` を振って、
-自己相関時間が長くなる領域（エッジ・オブ・カオスの候補）を探す。
+![Python](https://img.shields.io/badge/python-3.13-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 
-## 使い方
+A research prototype that **couples different Transformers into a feedback
+loop and films what the loop does**. An image model repaints its own last
+frame, a vision encoder reads the result and feeds it back as conditioning,
+and a simulated flock of birds pushes the system from outside.
 
-GPU は Google Colab（無料枠 T4）を公式 Colab CLI `colab` で借りる。転送できるのは
-コミット済みのコードだけで、コミットハッシュが各実行の `run_meta.yaml` に残る。
+The target is video that is **continuous, but never settles into something
+you can name** — no face, animal, or landscape. Two knobs control the
+coupling, and sweeping them gives a phase diagram to look for the boundary
+between frozen and scrambled motion.
 
-    colab new -s eoc --gpu T4
-    scripts/colab.sh deploy
-    scripts/colab.sh start smoke python scripts/smoke_test.py
-    scripts/colab.sh status smoke
-    scripts/colab.sh start sweep python scripts/sweep.py --max-minutes 45   # PAUSED なら再実行で続く
-    scripts/colab.sh start diagram python scripts/phase_diagram.py
-    scripts/colab.sh fetch outputs/sweep outputs/sweep_summary.csv outputs/phase_diagram.png outputs/contact_sheet.jpg
-    scripts/colab.sh start render python scripts/render.py --edge S G --fixed S G --chaos S G
-    scripts/colab.sh fetch outputs/final
-    colab stop -s eoc      # 必ず止める
+| s = 0.25 | s = 0.55 | s = 0.85 |
+|:---:|:---:|:---:|
+| ![s=0.25](docs/images/s025_g050.gif) | ![s=0.55](docs/images/s055_g050.gif) | ![s=0.85](docs/images/s085_g050.gif) |
+| slow morphing | slow morphing | nearly a new image every frame |
 
-CLI が使えないときは `notebooks/run_colab.ipynb` を使う。
+<sub>All at g = 0.5, 12 fps, downscaled and color-reduced.</sub>
 
-テスト（重みのダウンロード不要）: `python -m pytest tests/test_core.py`、
-`python tests/tiny_real_models.py`
+日本語の解説: [実装メモ](docs/NOTES_ja.md) ・ [測定結果](docs/MEASUREMENTS.md)
 
-## モデルとライセンス
+## Contents
 
-| モデル | ライセンス | 商用利用 |
+- [Quickstart](#quickstart)
+- [What you get back](#what-you-get-back)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Results](#results)
+- [Project structure](#project-structure)
+- [Development](#development)
+- [Limitations](#limitations)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Quickstart
+
+Developed on Python 3.13. No GPU is needed for the first two checks.
+
+```sh
+git clone https://github.com/YoshunTSUCHIY4/edge-of-chaos.git
+cd edge-of-chaos
+pip install -r requirements.txt
+
+# Core logic with stand-in models (no downloads)
+python -m pytest tests/test_core.py
+
+# The full loop through real diffusers / transformers with tiny random-weight models (a few MB)
+python tests/tiny_real_models.py
+```
+
+With an NVIDIA GPU (peak VRAM was 3.7 GB), render ten real frames. The first
+run downloads about 3.4 GB of weights:
+
+```sh
+python scripts/smoke_test.py     # frames and metrics in outputs/smoke/
+```
+
+No GPU? A free Google Colab T4 is enough; every result here was made on one.
+See [Running on Colab](#running-on-colab).
+
+## What you get back
+
+Each run is one folder:
+
+```
+outputs/sweep/s0.55_g0.50/
+  frames/00000.png ...   512×512 frames
+  metrics.csv            per frame: step size, best label and its probability, timing
+  summary.json           order parameters for the run
+  run_meta.yaml          commit hash, dirty flag, GPU, date, full config
+  checkpoint.npz         resume point
+```
+
+`summary.json`, abridged:
+
+```json
+{
+  "s": 0.55,
+  "g": 0.5,
+  "activity": 0.00613,
+  "fluctuation": 3.03e-05,
+  "tau_ac": 19.3,
+  "tau_censored": false,
+  "nameability": 0.00053,
+  "antinaming_rate": 0.0
+}
+```
+
+| Metric | Meaning |
+|---|---|
+| `activity` | mean cosine distance between SigLIP embeddings of consecutive frames |
+| `fluctuation` | variance of that distance |
+| `tau_ac` | lag (frames) at which embedding autocorrelation falls below 1/e |
+| `nameability` | mean of the highest zero-shot label probability |
+
+The first 20% of frames are discarded as transient.
+
+## Usage
+
+### Sweep and phase diagram
+
+```sh
+python scripts/sweep.py --max-minutes 45   # exits with code 3 if time runs out; rerun to continue
+python scripts/phase_diagram.py            # heatmaps, contact sheet, CSV
+python scripts/check_tau.py                # is tau_ac inflated by slow drift?
+```
+
+Finished points are skipped and interrupted ones resume from their
+checkpoint. Sweeps and renders refuse to start with uncommitted changes, so
+every result maps to a commit.
+
+### Final render
+
+```sh
+python scripts/render.py --edge S G --fixed S G --chaos S G
+```
+
+Writes three MP4s and a side-by-side comparison to `outputs/final/`.
+
+### Running on Colab
+
+With the [Colab CLI](https://pypi.org/project/google-colab-cli/) installed and signed in:
+
+```sh
+colab new -s eoc --gpu T4
+scripts/colab.sh deploy                                  # ships the current commit
+colab install -s eoc -r requirements.txt
+scripts/colab.sh start sweep python scripts/sweep.py     # detached on the VM
+scripts/colab.sh status sweep
+scripts/colab.sh fetch outputs/sweep
+colab stop -s eoc                                        # always stop the VM
+```
+
+`fetch` brings back metrics and checkpoints but only the last PNG of each
+run. Without the CLI, use [`notebooks/run_colab.ipynb`](notebooks/run_colab.ipynb),
+which stores results on Google Drive. The notebook has not been run end to
+end yet.
+
+## Configuration
+
+Everything lives in [`config.yaml`](config.yaml). The ones that matter most:
+
+| Key | Default | Purpose |
 |---|---|---|
-| `stabilityai/sd-turbo` | Stability AI Community License（2024-07-05 版） | 年間売上 100 万米ドル以下なら可。ただし商用では Stability AI への登録が必要。超える場合は Enterprise 契約が必要 |
-| `google/siglip-base-patch16-224` | Apache-2.0 | 可 |
+| `loop.s` | 0.55 | repaint strength |
+| `coupling.g` | 0.5 | feedback strength |
+| `coupling.alpha` | 0.5 | external drive strength |
+| `coupling.base_prompt` | `texture, flowing, abstract` | starting point in conditioning space |
+| `coupling.projection_seed` | 42 | which random "mistranslation" is used |
+| `loop.noise_mode` | `per_frame` | `fixed` reuses one noise sample and freezes |
+| `loop.strength_mode` | `continuous` | `pipeline` restores the diffusers behaviour |
+| `loop.zoom`, `loop.rotate_deg` | 1.004, 0.15 | small warp applied before each repaint |
+| `antinaming.enabled`, `.tau`, `.lam` | true, 0.3, 0.5 | anti-naming switch, trigger, push |
+| `driver.kind` | `boids` | `csv` drives the loop with any numeric time series |
 
-SD-Turbo 本体やそれを使う製品・サービスを配布する場合は、契約書の写し、Notice の記載、
-「Powered by Stability AI」の表示が必要。出力を別の基盤生成モデルの作成・改良に使うことは禁止。
-これは 2026-12-17 に読んだ要約なので、商用で使う前に原文を確認すること。
+## Architecture
 
-## 仕様から変えた点
+```
+   flock of birds ──▶ 80 features ──▶ A_drv ──┐ × α
+                                              ▼
+   base prompt ─────────────────────────▶ conditioning ──▶ anti-naming
+                                              ▲                 │
+                                        × g   │                 ▼
+        ┌──▶ SigLIP ──▶ embedding ──▶ A_vis ──┘          SD-Turbo img2img ◀── s
+        │                                                       │
+        │                                                       ▼
+        └──────────────────────── frame t ◀─────────────────────┘
+                                     │
+                                     └──▶ slight zoom + rotation ──▶ input for t+1
+```
 
-- **実行方法**: Colab MCP ではなく公式 Colab CLI を使う。MCP は README とソースを読む限り、
-  毎回ブラウザでの接続が必要で、ファイル転送の記載がない。CLI は認証済みで、無人で分割実行できる。
-- **strength の扱い**: diffusers の img2img は `int(steps * strength)` でステップ数を切り捨てる。
-  `steps=4` では s=0.25 と 0.4、s=0.55 と 0.7 が同じ結果になり、格子の 5 行が 3 行に潰れる
-  （`tests/tiny_real_models.py` で確認）。そこで開始時刻を `s` から連続的に決める
-  （`loop.strength_mode: continuous`）。s が 0.25 の倍数なら標準と一致する。`pipeline` で元の挙動に戻せる。
-- **ステップ数**: continuous では `ceil(4s)` 回。s=0.25 は 1 回、0.4 は 2 回、0.55 と 0.7 は 3 回、0.85 は 4 回。
-- **ノイズ**: 仕様は固定シードだが、試した 3 点すべてで映像が静止して焼き付いたため、
-  毎フレーム別のノイズ（`seed + t`、再現可能）に変えた。比較は `results/looks/`。ユーザーが選択。
-- **群れの重心と分散**: 周期境界で値が飛ばないよう、円周統計で表す。
+- **Mistranslation on purpose.** `A_drv` and `A_vis` are fixed random
+  orthogonal matrices. Bird motion and image embeddings land in the text
+  conditioning space of the painter without any learned meaning.
+- **Scales.** Projected vectors are scaled to the norm of the base prompt's
+  tokens, so α and g are comparable, and added to the later token positions.
+- **Anti-naming.** SigLIP scores each frame against 181 common nouns.
+  Above the threshold, the direction of the winning label is subtracted from
+  the conditioning.
+- **Continuous strength.** The diffusers img2img pipeline truncates
+  `int(steps * strength)`. With 4 steps, s = 0.25 and 0.4 give identical
+  output, as do 0.55 and 0.7. Here the starting timestep follows `s` directly.
 
-## 指標の読み方
+## Results
 
-- `tau_ac`: 平均を引いた埋め込み列の自己相関が 1/e を下回るラグ（線形補間）。
-  使用区間の半分まで下回らなければ、その値を下限として `tau_censored=True` にする（図では ≥）。
-  ほぼ静止していて分散がない実行は NaN（図では n/a）。
-- τ_ac は「一方向にゆっくり変わり続けるだけ」の実行でも長くなる。活動量と映像も合わせて見ること。
-- `nameability`: SigLIP の sigmoid 確率の、ラベル間最大値の平均。
+25 points, 150 frames each, one seed, free Colab T4. Full conditions and
+caveats in [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
 
-## 既知の制約
+![Phase diagram](results/sweep/phase_diagram.png)
 
-- 毎フレーム別のノイズは、それ自体が揺らぎの源になる。`s` が大きいときの変化には、
-  結合によるカオスだけでなく、ノイズの影響も含まれる（両者は区別できていない）。
-- 命名回避は、試走では確率が閾値 0.3 に届かず一度も発動していない。
-- `fetch` は容量を抑えるため、各実行の最後の PNG だけを取得する。全 PNG は Colab 側にあり、セッション終了で消える。
-- Colab が切断されると、取得していない結果は失われる。こまめに `fetch` すること。
+| s | activity | tau_ac (frames) | tau_ac, linear drift removed |
+|---|---:|---:|---:|
+| 0.25 – 0.55 | 0.003 – 0.006 | 12 – 20 | 6 – 8 |
+| 0.7 | 0.010 – 0.021 | 10 – 24 | 4 – 6 |
+| 0.85 | 0.065 – 0.073 | 0.8 – 0.9 | 0.8 |
+
+- **There is a sharp change between s = 0.7 and 0.85**, from slow morphing
+  to nearly unrelated frames.
+- **The hypothesised peak of tau_ac in between was not confirmed.** The raw
+  maximum (23.5 at s = 0.7, g = 0) disappears once slow linear drift is removed.
+- **Feedback g has a weak effect** in this range.
+- **Frames stay unnamed:** mean label probability is at most 0.017. Anti-naming
+  never triggered, so its effect is untested.
+
+<details>
+<summary>Last frame of every run</summary>
+
+![Contact sheet](results/sweep/contact_sheet.jpg)
+
+</details>
+
+## Project structure
+
+```
+src/
+  loop.py          one-frame update, checkpoints, resume
+  models.py        SD-Turbo and SigLIP wrappers
+  coupling.py      projection and mixing
+  drivers.py       boids simulation, CSV input
+  antinaming.py    labels and the push away from them
+  metrics.py       order parameters
+  util.py          config, hashing, run metadata
+scripts/           smoke test, sweep, phase diagram, render, Colab helper
+notebooks/         manual Colab fallback
+tests/             core tests, tiny-model integration check
+results/           small committed results
+docs/              measurements and implementation notes (Japanese)
+PROGRESS.md        work log (Japanese)
+```
+
+Model weights, full frame sequences, and full-size videos are not included.
+
+## Development
+
+- Tests must pass without a GPU.
+- Compared runs share the same driver, seed, and projection matrices.
+- Larger visual experiments go on `exp/<name>` branches, and what was learned
+  goes in `PROGRESS.md`, including failures.
+
+## Limitations
+
+- One seed per point, so there are no error bars.
+- Step count is `ceil(4s)` and changes from 3 to 4 at s = 0.75. Part of the
+  jump between 0.7 and 0.85 may come from that.
+- Fresh noise enters every frame, so noise-driven change and coupling-driven
+  change are not separated. "Chaos" here is descriptive; sensitivity to
+  initial conditions was not measured.
+- "Unnamed" means unnamed to SigLIP with this label list, not to a person.
+- The final 600-frame render has not been run with the real models yet.
+
+## Roadmap
+
+- [ ] Finer sweep over s = 0.74 – 0.82, with step count controlled
+- [ ] Several seeds per point
+- [ ] 600-frame render and side-by-side comparison
+- [ ] Anti-naming on/off with a threshold that actually triggers
+- [ ] Audio encoder as another coupled model
+- [ ] Language-model hidden states as a slow variable
+- [ ] Learned projections (model stitching) instead of random ones
+
+## Contributing
+
+Criticism, replications, and design proposals are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+The code is MIT. See [LICENSE](LICENSE). The models are downloaded
+separately and keep their own licenses:
+
+| Model | License | Commercial use |
+|---|---|---|
+| [`stabilityai/sd-turbo`](https://huggingface.co/stabilityai/sd-turbo) | Stability AI Community License | Allowed under US $1M annual revenue, with registration; otherwise an enterprise license is needed |
+| [`google/siglip-base-patch16-224`](https://huggingface.co/google/siglip-base-patch16-224) | Apache-2.0 | Allowed |
+
+This is a summary as read on 2026-12-17. Check the original terms before
+commercial use. Powered by Stability AI.
